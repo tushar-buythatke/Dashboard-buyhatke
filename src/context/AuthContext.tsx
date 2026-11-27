@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState, ReactNode, useCallback } from 'react';
 import { authService, User, LoginCredentials } from '../services/authService';
 import { forceProductionEnvironment } from '../config/api';
+import { LOCAL_SESSION_KEY, getAuthToken, clearAuthToken } from '../lib/authToken';
 
 interface AuthContextType {
   user: User | null;
@@ -15,7 +16,6 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 // Session constants for local mode
-const LOCAL_SESSION_KEY = 'dashboard_local_auth_session';
 const SESSION_EXPIRY = 3 * 24 * 60 * 60 * 1000; // 3 days persistence per user request
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -23,6 +23,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUserState] = useState<User | null>(() => {
     if (typeof window === 'undefined') return null;
     try {
+      // No valid backend token -> not logged in (APIs would reject every call).
+      if (!getAuthToken()) {
+        localStorage.removeItem(LOCAL_SESSION_KEY);
+        return null;
+      }
       const localSession = localStorage.getItem(LOCAL_SESSION_KEY);
       if (localSession) {
         const { user: savedUser, expiry } = JSON.parse(localSession);
@@ -50,6 +55,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }));
     } else {
       localStorage.removeItem(LOCAL_SESSION_KEY);
+      clearAuthToken();
       authService.clearSession();
     }
   }, []);
@@ -74,6 +80,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       sessionCheckInterval = setInterval(async () => {
         try {
           console.debug('Periodic local session validation triggered');
+
+          if (!getAuthToken()) {
+            console.log('Auth token expired');
+            setUser(null);
+            return;
+          }
 
           const localSession = localStorage.getItem(LOCAL_SESSION_KEY);
           if (localSession) {

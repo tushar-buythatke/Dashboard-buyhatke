@@ -9,6 +9,7 @@ import {
     ShieldCheck
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { setAuthToken } from '@/lib/authToken';
 
 /**
  * Auth Flow States:
@@ -50,6 +51,11 @@ export default function AuthLogin() {
     const [resetLoading, setResetLoading] = useState(false);
     const [resetUserData, setResetUserData] = useState<{ userId: number; userName: string } | null>(null);
 
+    // Short-lived proof of the password step (from /validateLogin or /register); required by /generate, /link, /verify.
+    const [preAuthToken, setPreAuthToken] = useState<string | null>(null);
+    // Short-lived proof of the forgot-password OTP step; required by /forgotPassword.
+    const [resetToken, setResetToken] = useState<string | null>(null);
+
     const navigate = useNavigate();
     const { isAuthenticated, setUser } = useAuth();
 
@@ -90,12 +96,13 @@ export default function AuthLogin() {
                     role: result.user.type || result.user.role || 0
                 };
                 setUserData(normalizedUser);
+                setPreAuthToken(result.preAuthToken ?? null);
                 if (result.waitingApproval) {
                     setFlowState('waiting');
                     toast.info('Your account is pending admin approval');
                 } else if (result.needsSetup) {
                     setFlowState('setup2fa');
-                    await generate2FASecret(result.user);
+                    await generate2FASecret(result.preAuthToken);
                 } else if (result.requires2FA) {
                     setFlowState('verifyotp');
                 }
@@ -144,9 +151,10 @@ export default function AuthLogin() {
                     role: 0
                 };
                 setUserData(user);
+                setPreAuthToken(result.preAuthToken ?? null);
                 toast.success('Account created! Now link your authenticator app.');
                 setFlowState('setup2fa');
-                await generate2FASecret(user);
+                await generate2FASecret(result.preAuthToken);
             } else {
                 setError(result.message || 'Signup failed');
             }
@@ -157,13 +165,13 @@ export default function AuthLogin() {
         }
     };
 
-    const generate2FASecret = async (user: UserData) => {
+    const generate2FASecret = async (token: string | undefined) => {
         setLoading(true);
         try {
             const response = await fetch(`${getAuthUrl()}/generate`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ userId: user.id, userName: user.username })
+                body: JSON.stringify({ preAuthToken: token })
             });
             const result = await response.json();
             if (result.status === 1) {
@@ -190,7 +198,7 @@ export default function AuthLogin() {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    userId: userData.id,
+                    preAuthToken,
                     secret: secretData.tempSecret
                 })
             });
@@ -243,12 +251,19 @@ export default function AuthLogin() {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    userId: userData.id,
+                    preAuthToken,
                     token: otpCode
                 })
             });
             const result = await response.json();
-            if (result.status === 1) {
+            if (result.code === 'PREAUTH_REQUIRED') {
+                // Pre-auth token expired (e.g. long wait for approval): sign in again.
+                resetToLogin();
+                setError(result.message || 'Session expired. Please sign in again.');
+                return;
+            }
+            if (result.status === 1 && result.token) {
+                setAuthToken(result.token);
                 toast.success('Login successful!');
                 const verifiedUser = result.user ? {
                     id: result.user.userId ?? result.user.id ?? userData?.id ?? 0,
@@ -313,6 +328,7 @@ export default function AuthLogin() {
             });
             const result = await response.json();
             if (result.status === 1) {
+                setResetToken(result.data?.resetToken ?? null);
                 setForgotStep('password');
                 toast.success('OTP verified! Now set your new password.');
             } else {
@@ -346,7 +362,7 @@ export default function AuthLogin() {
             const response = await fetch(`${getAuthUrl()}/forgotPassword`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ userName: resetEmail.trim(), newPassword: resetPassword.trim() })
+                body: JSON.stringify({ userName: resetEmail.trim(), newPassword: resetPassword.trim(), resetToken })
             });
             const result = await response.json();
             if (result.status === 1) {
@@ -357,6 +373,7 @@ export default function AuthLogin() {
                 setResetPassword('');
                 setResetConfirmPassword('');
                 setResetUserData(null);
+                setResetToken(null);
                 setForgotStep('email');
                 setFlowState('login');
             } else {
@@ -380,6 +397,8 @@ export default function AuthLogin() {
         setFlowState('login');
         setUserData(null);
         setSecretData(null);
+        setPreAuthToken(null);
+        setResetToken(null);
         setOtpCode('');
         setError(null);
         setResetEmail('');
