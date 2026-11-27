@@ -223,9 +223,15 @@ export default function AuthLogin() {
             const response = await fetch(`${getAuthUrl()}/checkApproval`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ userId: userData.id })
+                body: JSON.stringify({ preAuthToken })
             });
             const result = await response.json();
+            if (result.code === 'PREAUTH_REQUIRED') {
+                // Pre-auth token expired while waiting: signing in again also reports approval status.
+                resetToLogin();
+                setError('Please sign in again to check your approval status.');
+                return;
+            }
             if (result.status === 1 && result.data?.approved) {
                 toast.success('Account approved! Enter your OTP to login.');
                 setFlowState('verifyotp');
