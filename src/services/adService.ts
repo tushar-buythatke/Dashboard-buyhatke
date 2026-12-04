@@ -31,6 +31,7 @@ export interface CategoryDetails {
 export interface CreativeUploadResponse {
   status: number;
   message?: string;
+  err?: string;
   data?: {
     creativeUrl: string;
   };
@@ -59,6 +60,7 @@ export interface CreateAdData {
   endDate: string;
   endTime: string;
   creativeUrl: string;
+  creativeUrls?: string[];
   gender?: string;
   status: number;
   isTestPhase: number;
@@ -99,6 +101,7 @@ export interface UpdateAdData {
   endDate?: string;
   endTime?: string;
   creativeUrl?: string;
+  creativeUrls?: string[];
   gender?: string;
   status?: number;
   isTestPhase?: number;
@@ -356,7 +359,7 @@ class AdService {
       } else {
         return {
           success: false,
-          message: result.message || 'File upload failed'
+          message: result.err || result.message || 'File upload failed'
         };
       }
     } catch (error) {

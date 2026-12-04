@@ -1,8 +1,6 @@
-import { getApiVersion } from '@/config/api';
+import { buildApiUrl, getApiVersion } from '@/config/api';
 
 export const isV2Active = () => getApiVersion() === 'v2';
-
-const API_BASE = 'https://search-new.bitbns.com/buyhatkeAdDashboard';
 
 export function normalizeAd(ad: any): any {
   if (!isV2Active()) return ad;
@@ -93,7 +91,7 @@ export async function resolveCatIds(catIds: (string | number)[]): Promise<Record
   const uniqueIds = [...new Set(catIds.map(String))];
   if (uniqueIds.length === 0) return {};
 
-  const response = await fetch(`${API_BASE}/v2/ads/catNames`, {
+  const response = await fetch(buildApiUrl('/ads/catNames'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ catIds: uniqueIds.map(Number) }),

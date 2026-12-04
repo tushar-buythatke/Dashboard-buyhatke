@@ -13,7 +13,7 @@ import { buildApiUrl } from '@/config/api';
 import { normalizeAd, normalizeSlotList, isV2Active, resolveCatIds } from '@/utils/v2Normalizer';
 import { getServeStrategyLabel } from '@/constants/serveStrategy';
 import { getPlatformName } from '@/utils/platform';
-import { extractCategoriesForUpdate, getCacheBustedUrl, toLocalDateInput } from '@/utils/adUtils';
+import { extractCategoriesForUpdate, getCacheBustedUrl, getCreativeUrls, isVideoCreative, toLocalDateInput } from '@/utils/adUtils';
 import { usePermissions } from '@/context/PermissionsContext';
 import { cn } from '@/lib/utils';
 import { formatCount } from '@/lib/format';
@@ -599,7 +599,7 @@ export function AdDetail() {
               <div className="halo-inset flex h-60 w-full max-w-sm items-center justify-center overflow-hidden p-2">
                 {ad.creativeUrl ? (
                   (() => {
-                    const isVideo = /\.(mp4|webm|ogg|mov)$/i.test(ad.creativeUrl) || ad.creativeUrl.includes('video');
+                    const isVideo = isVideoCreative(ad.creativeUrl);
                     return isVideo ? (
                       <video
                         src={getCacheBustedUrl(ad.creativeUrl)}
@@ -630,6 +630,15 @@ export function AdDetail() {
                   </div>
                 )}
               </div>
+
+              {ad.creativeUrls && ad.creativeUrls.length > 1 && (
+                <div className="flex flex-wrap justify-center gap-2" aria-label="Additional creatives">
+                  {getCreativeUrls(ad).slice(1).map((url, index) => (
+                    <img key={url} src={url} alt={`Creative ${index + 2}`}
+                      className="h-20 w-24 rounded-lg border border-[var(--h-line-2)] object-contain" />
+                  ))}
+                </div>
+              )}
 
               {slot && (
                 <div className="text-center">
@@ -1036,16 +1045,16 @@ export function AdDetail() {
       >
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field label="Impression Charge">
-            {ad.impressionCharge != null ? `₹{Number(ad.impressionCharge).toFixed(2)}` : '—'}
+            {ad.impressionCharge != null ? `₹${Number(ad.impressionCharge).toFixed(2)}` : '—'}
           </Field>
           <Field label="Click Charge">
-            {ad.clickCharge != null ? `₹{Number(ad.clickCharge).toFixed(2)}` : '—'}
+            {ad.clickCharge != null ? `₹${Number(ad.clickCharge).toFixed(2)}` : '—'}
           </Field>
           <Field label="Min Bid">
-            {ad.minBid != null ? `₹{Number(ad.minBid).toFixed(2)}` : '—'}
+            {ad.minBid != null ? `₹${Number(ad.minBid).toFixed(2)}` : '—'}
           </Field>
           <Field label="Max Bid">
-            {ad.maxBid != null ? `₹{Number(ad.maxBid).toFixed(2)}` : '—'}
+            {ad.maxBid != null ? `₹${Number(ad.maxBid).toFixed(2)}` : '—'}
           </Field>
           <Field label="Bid Model">
             {ad.bidModel ?? '—'}

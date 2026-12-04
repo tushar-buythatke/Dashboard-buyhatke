@@ -54,6 +54,7 @@ export interface Ad {
   endDate: string;
   endTime: string;
   creativeUrl: string;
+  creativeUrls?: string[];
   logo?: string;
   otherDetails?: Record<string, any>;
   gender: string;

@@ -1,5 +1,18 @@
 import { CategoryPath } from '@/types';
 
+export const MAX_CREATIVE_IMAGES = 5;
+
+export function getCreativeUrls(ad: { creativeUrl?: string; creativeUrls?: string[] }): string[] {
+  if (Array.isArray(ad.creativeUrls) && ad.creativeUrls.length > 0) return ad.creativeUrls;
+  return ad.creativeUrl ? [ad.creativeUrl] : [];
+}
+
+export function isVideoCreative(url: string): boolean {
+  const pathname = url.split(/[?#]/, 1)[0];
+  if (/\.(png|jpe?g|webp|gif|avif)$/i.test(pathname)) return false;
+  return /\.(mp4|mkv|webm|ogg|mov)$/i.test(pathname) || url.includes('video');
+}
+
 /**
  * Converts an API date string (ISO or plain YYYY-MM-DD) to a YYYY-MM-DD string
  * in the browser's local timezone. This prevents the UTC-midnight → local-previous-day

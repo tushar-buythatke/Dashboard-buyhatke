@@ -34,7 +34,7 @@ import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, Command
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Calendar } from '@/components/ui/calendar';
 import { getPlatformName, PLATFORM_OPTIONS } from '@/utils/platform';
-import { getCacheBustedUrl, toLocalDateInput } from '@/utils/adUtils';
+import { getCacheBustedUrl, getCreativeUrls, isVideoCreative, MAX_CREATIVE_IMAGES, toLocalDateInput } from '@/utils/adUtils';
 import { usePermissions } from '@/context/PermissionsContext';
 import { FileUpload } from '@/components/ui/file-upload';
 import { ProdRulesBuilder } from '@/components/ads/ProdRulesBuilder';
@@ -413,7 +413,10 @@ export function AdForm() {
   const [slotPickerOpen, setSlotPickerOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [formLoading, setFormLoading] = useState(false);
-  const [previewUrl, setPreviewUrl] = useState('');
+  const [creativeUrls, setCreativeUrls] = useState<string[]>([]);
+  const v2Creatives = isV2Active();
+  const canAddCreative = creativeUrls.length === 0 ||
+    (v2Creatives && creativeUrls.length < MAX_CREATIVE_IMAGES && !isVideoCreative(creativeUrls[0]));
   const [logoPreviewUrl, setLogoPreviewUrl] = useState('');
   const [ageRange, setAgeRange] = useState<[number, number]>([0, 18]);
   const [priceRangeHighlighted, setPriceRangeHighlighted] = useState(false);
@@ -481,91 +484,83 @@ export function AdForm() {
       prodRules: emptyProdRules()
     }
   });
+  const updateCreatives = (urls: string[]) => {
+    setCreativeUrls(urls);
+    form.setValue('creativeUrl', urls[0] || '', { shouldDirty: true, shouldValidate: true });
+  };
+
   const handleFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (file) {
-      // Check if a slot is selected - use form value as fallback
-      const currentSlotId = form.getValues('slotId');
-      const currentSlot = selectedSlot || slots.find(s => slotMatches(s, currentSlotId));
+    const files = Array.from(event.currentTarget.files ?? []);
+    event.currentTarget.value = '';
+    if (!files.length || loading) return;
 
-      if (!currentSlot) {
-        toast.error('Please select an ad slot first to determine required dimensions');
-        event.target.value = ''; // Clear the file input
-        return;
+    const currentSlotId = form.getValues('slotId');
+    const currentSlot = selectedSlot || slots.find(slot => slotMatches(slot, currentSlotId));
+    if (!currentSlot) {
+      toast.error('Please select an ad slot first to determine required dimensions');
+      return;
+    }
+
+    const limit = v2Creatives ? MAX_CREATIVE_IMAGES : 1;
+    if (files.length + creativeUrls.length > limit) {
+      toast.error(`You can use up to ${limit} ${limit === 1 ? 'creative' : 'images'}.`);
+      return;
+    }
+
+    const addingGallery = files.length + creativeUrls.length > 1;
+    if (files.some(file => !file.type.startsWith('image/') && (addingGallery || !file.type.startsWith('video/')))
+      || (addingGallery && creativeUrls.some(isVideoCreative))) {
+      toast.error(addingGallery ? 'Only images can be added to a gallery.' : 'Please select an image or video.');
+      return;
+    }
+
+    const uploaded = [...creativeUrls];
+    setLoading(true);
+    try {
+      for (const file of files) {
+        try {
+          const objectUrl = URL.createObjectURL(file);
+          try {
+            const [width, height] = await new Promise<[number, number]>((resolve, reject) => {
+              if (file.type.startsWith('video/')) {
+                const video = document.createElement('video');
+                video.preload = 'metadata';
+                video.onloadedmetadata = () => resolve([video.videoWidth, video.videoHeight]);
+                video.onerror = reject;
+                video.src = objectUrl;
+              } else {
+                const image = new Image();
+                image.onload = () => resolve([image.naturalWidth, image.naturalHeight]);
+                image.onerror = reject;
+                image.src = objectUrl;
+              }
+            });
+            if (width !== Number(currentSlot.width) || height !== Number(currentSlot.height)) {
+              toast.error(`${file.name} is ${width}×${height} px. This slot requires ${currentSlot.width}×${currentSlot.height} px.`);
+              continue;
+            }
+          } finally {
+            URL.revokeObjectURL(objectUrl);
+          }
+          const result = await adService.uploadCreative(file, currentSlot.slotId);
+          if (result.success && result.creativeUrl) {
+            uploaded.push(result.creativeUrl);
+          } else {
+            toast.error(`${file.name}: ${result.message || 'Upload failed'}`);
+          }
+        } catch {
+          toast.error(`Could not load or upload ${file.name}.`);
+        }
       }
-
-      const isVideo = file.type.startsWith('video/');
-      const isImage = file.type.startsWith('image/');
-
-      if (!isVideo && !isImage) {
-        toast.error('Please select a valid image or video file.');
-        event.target.value = '';
-        return;
-      }
-
-      const requiredWidth = parseFloat(currentSlot.width);
-      const requiredHeight = parseFloat(currentSlot.height);
-
-      const validateAndUpload = async (width: number, height: number) => {
-        // Check if dimensions match the selected slot
-        if (width !== requiredWidth || height !== requiredHeight) {
-          toast.error(
-            `${isVideo ? 'Video' : 'Image'} dimensions (${width}x${height}) don't match the required slot dimensions (${requiredWidth}x${requiredHeight}). Please upload a file with the correct dimensions.`
-          );
-          event.target.value = ''; // Clear the file input
+      if (uploaded.length > creativeUrls.length) {
+        if (String(form.getValues('slotId')) !== String(currentSlotId)) {
+          toast.error('The slot changed during upload. Upload the creatives again for the selected slot.');
           return;
         }
-
-        // Upload to server using the API
-        try {
-          setLoading(true);
-          const result = await adService.uploadCreative(file, currentSlot.slotId);
-
-          if (result.success && result.creativeUrl) {
-            setPreviewUrl(result.creativeUrl);
-            form.setValue('creativeUrl', result.creativeUrl);
-            toast.success(`${isVideo ? 'Video' : 'Image'} uploaded successfully!`);
-          } else {
-            toast.error(result.message || `Failed to upload ${isVideo ? 'video' : 'image'}`);
-          }
-        } catch (error) {
-          console.error('Upload error:', error);
-          toast.error(`Failed to upload ${isVideo ? 'video' : 'image'}. Please try again.`);
-        } finally {
-          setLoading(false);
-        }
-      };
-
-      if (isVideo) {
-        const video = document.createElement('video');
-        video.preload = 'metadata';
-
-        video.onloadedmetadata = () => {
-          URL.revokeObjectURL(video.src);
-          validateAndUpload(video.videoWidth, video.videoHeight);
-        };
-
-        video.onerror = () => {
-          toast.error('Failed to load video. Please select a valid video file.');
-          event.target.value = '';
-        };
-
-        video.src = URL.createObjectURL(file);
-      } else {
-        const img = new Image();
-
-        img.onload = () => {
-          validateAndUpload(img.width, img.height);
-        };
-
-        img.onerror = () => {
-          toast.error('Failed to load image. Please select a valid image file.');
-          event.target.value = '';
-        };
-
-        // Create object URL to load the image
-        img.src = URL.createObjectURL(file);
+        updateCreatives(uploaded);
       }
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -749,10 +744,7 @@ if (adData.slotId && slots.length > 0) {
                 if (slot) setSelectedSlot(slot);
               }
 
-              // Set preview URL if creative exists
-              if (adData.creativeUrl) {
-                setPreviewUrl(adData.creativeUrl);
-              }
+              setCreativeUrls(getCreativeUrls(adData));
 
               // Set logo preview URL if logo exists
               if (adData.logo) {
@@ -960,6 +952,7 @@ if (currentSlotId && slots.length > 0 && (!selectedSlot || !slotMatches(selected
         otherDetails: parsedOtherDetails,
         ...(parsedExtraDetails !== undefined && { extraDetails: parsedExtraDetails }),
         ...prodRulesBody,
+        ...(v2Creatives && { creativeUrls: creativeUrls.length > 1 ? creativeUrls : [] }),
         ...(isEditMode && { adId: isV2Active() ? adId : Number(adId) })
       };
 
@@ -976,7 +969,7 @@ if (currentSlotId && slots.length > 0 && (!selectedSlot || !slotMatches(selected
         toast.success(`Ad ${isEditMode ? 'updated' : 'created'} successfully`);
         navigate(`/campaigns/${campaignId}/ads`);
       } else {
-        throw new Error(result.message || 'Operation failed');
+        throw new Error(result.err || result.message || 'Operation failed');
       }
     } catch (error) {
       console.error(`Error ${isEditMode ? 'updating' : 'creating'} ad:`, error);
@@ -1371,52 +1364,56 @@ if (currentSlotId && slots.length > 0 && (!selectedSlot || !slotMatches(selected
                       })()}
                     </div>
 
-                    <div className="flex items-center space-x-4">
-                      {previewUrl ? (
-                        <div className="relative group bg-[var(--h-surface-3)] rounded-xl p-4 shadow-lg">
-                          {(() => {
-                            const isVideo = /\.(mp4|webm|ogg|mov)$/i.test(previewUrl) || previewUrl.includes('video');
-                            return isVideo ? (
-                              <video
-                                src={getCacheBustedUrl(previewUrl)}
-                                controls
-                                className="h-32 w-32 object-cover rounded-lg border border-[var(--h-line-2)] "
-                              >
-                                Your browser does not support the video tag.
-                              </video>
-                            ) : (
-                              <img
-                                src={getCacheBustedUrl(previewUrl)}
-                                alt="Ad preview"
-                                className="h-32 w-32 object-cover rounded-lg border border-[var(--h-line-2)] "
-                                onError={(e) => {
-                                  const target = e.target as HTMLImageElement;
-                                  target.onerror = null;
-                                  target.src = 'https://example.com/placeholder-moon.png';
-                                }}
-                              />
-                            );
-                          })()}
+                    <div className="flex flex-wrap items-start gap-4">
+                      {creativeUrls.map((url, index) => (
+                        <div key={url} className="relative rounded-xl bg-[var(--h-surface-3)] p-3 shadow-lg">
+                          {isVideoCreative(url) ? (
+                            <video src={url} controls className="h-32 w-32 rounded-lg object-contain" />
+                          ) : (
+                            <img src={v2Creatives ? url : getCacheBustedUrl(url)} alt={`Creative ${index + 1}`}
+                              className="h-32 w-32 rounded-lg object-contain" />
+                          )}
+                          {creativeUrls.length > 1 && (
+                            <div className="mt-2 text-center text-xs">
+                              {index === 0 ? (
+                                <span className="font-semibold">Primary</span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="text-[var(--h-iris-600)]"
+                                  disabled={loading}
+                                  onClick={() => updateCreatives([url, ...creativeUrls.filter((_, i) => i !== index)])}
+                                >
+                                  Make primary
+                                </button>
+                              )}
+                            </div>
+                          )}
                           <Button
                             type="button"
                             variant="ghost"
                             size="sm"
-                            className="absolute -top-2 -right-2 opacity-0 group-hover:opacity-100 transition-opacity bg-[var(--h-coral)] hover:bg-[var(--h-coral)] text-[var(--h-ink-inv)] rounded-full h-6 w-6 p-0"
-                            onClick={() => setPreviewUrl('')}
+                            aria-label={`Remove creative ${index + 1}`}
+                            disabled={loading}
+                            className="absolute -right-2 -top-2 h-6 w-6 rounded-full bg-[var(--h-coral)] p-0 text-[var(--h-ink-inv)]"
+                            onClick={() => updateCreatives(creativeUrls.filter((_, i) => i !== index))}
                           >
                             <X className="h-3 w-3" />
                           </Button>
                         </div>
-                      ) : (
-                        <label className="border-2 border-dashed border-[var(--h-line-accent)] rounded-xl p-6 flex flex-col items-center justify-center space-y-2 w-40 h-32 cursor-pointer hover:border-[var(--h-line-accent)] hover:bg-[var(--h-tint-2)] transition-all duration-200 bg-[var(--h-surface-2)] ">
+                      ))}
+                      {canAddCreative && (
+                        <label className="flex h-32 w-40 cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-[var(--h-line-accent)] bg-[var(--h-surface-2)] p-4 hover:bg-[var(--h-tint-2)] focus-within:ring-2 focus-within:ring-[var(--h-line-accent)]">
                           <Upload className="h-6 w-6 text-[var(--h-iris-500)]" />
-                          <p className="text-sm text-[var(--h-iris-600)] text-center font-medium">
-                            Click to upload
-                          </p>
+                          <span className="text-center text-sm font-medium text-[var(--h-iris-600)]">
+                            {creativeUrls.length ? 'Add images' : 'Upload creative'}
+                          </span>
                           <input
                             type="file"
-                            accept="image/*,video/*"
-                            className="hidden"
+                            accept={creativeUrls.length ? 'image/*' : 'image/*,video/*'}
+                            multiple={v2Creatives}
+                            disabled={loading}
+                            className="sr-only"
                             onChange={handleFileChange}
                           />
                         </label>

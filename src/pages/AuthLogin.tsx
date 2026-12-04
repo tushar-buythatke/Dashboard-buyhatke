@@ -5,7 +5,7 @@ import { useAuth } from '@/context/AuthContext';
 import {
     Eye, EyeOff, LogIn, User, Lock, Shield,
     CheckCircle2, UserPlus, Clock,
-    RefreshCw, Smartphone, ArrowRight, Copy, QrCode,
+    RefreshCw, Smartphone, ArrowRight, QrCode,
     ShieldCheck
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -40,7 +40,7 @@ export default function AuthLogin() {
     const [flowState, setFlowState] = useState<AuthFlowState>('login');
     const [userData, setUserData] = useState<UserData | null>(null);
 
-    const [secretData, setSecretData] = useState<{ tempSecret: string; qrCode: string } | null>(null);
+    const [secretData, setSecretData] = useState<{ enrollmentToken: string; qrCode: string } | null>(null);
     const [otpCode, setOtpCode] = useState('');
 
     const [forgotStep, setForgotStep] = useState<ForgotPasswordStep>('email');
@@ -191,6 +191,10 @@ export default function AuthLogin() {
             setError('Missing data');
             return;
         }
+        if (otpCode.length !== 6) {
+            setError('Enter the 6-digit code from your authenticator app');
+            return;
+        }
         setLoading(true);
         setError(null);
         try {
@@ -199,13 +203,24 @@ export default function AuthLogin() {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     preAuthToken,
-                    secret: secretData.tempSecret
+                    enrollmentToken: secretData.enrollmentToken,
+                    token: otpCode
                 })
             });
             const result = await response.json();
+            setOtpCode('');
             if (result.status === 1) {
-                toast.success('Authenticator linked! Waiting for admin approval.');
-                setFlowState('waiting');
+                setSecretData(null);
+                if (result.data?.approved) {
+                    toast.success('Authenticator linked! Enter a fresh code to sign in.');
+                    setFlowState('verifyotp');
+                } else {
+                    toast.success('Authenticator linked! Waiting for admin approval.');
+                    setFlowState('waiting');
+                }
+            } else if (result.code === 'PREAUTH_REQUIRED') {
+                resetToLogin();
+                setError(result.message || 'Session expired. Please sign in again.');
             } else {
                 setError(result.message || 'Failed to link authenticator');
             }
@@ -392,12 +407,6 @@ export default function AuthLogin() {
         }
     };
 
-    const copySecret = () => {
-        if (secretData?.tempSecret) {
-            navigator.clipboard.writeText(secretData.tempSecret);
-            toast.success('Secret key copied!');
-        }
-    };
 
     const resetToLogin = () => {
         setFlowState('login');
@@ -735,26 +744,24 @@ export default function AuthLogin() {
                         </div>
                     </div>
 
-                    <div className="halo-inset flex items-center justify-between px-3 py-2.5">
-                        <div className="text-xs num truncate" style={{ color: 'var(--h-ink-3)', fontFamily: 'var(--h-font-mono)' }}>
-                            Key: <span className="font-semibold" style={{ color: 'var(--h-ink)' }}>{secretData.tempSecret}</span>
-                        </div>
-                        <button onClick={copySecret} className="btn-halo-ghost btn-halo-icon btn-halo-sm">
-                            <Copy strokeWidth={1.75} className="h-3.5 w-3.5" />
-                        </button>
-                    </div>
+                    <input
+                        type="text"
+                        inputMode="numeric"
+                        value={otpCode}
+                        onChange={(e) => setOtpCode(e.target.value.replace(/[^0-9]/g, '').slice(0, 6))}
+                        className="halo-field w-full h-14 text-center text-2xl tracking-[0.4em] font-semibold num"
+                        style={{ fontFamily: 'var(--h-font-mono)' }}
+                        placeholder="000000"
+                        maxLength={6}
+                        aria-label="Code from your authenticator app"
+                        disabled={loading}
+                    />
 
-                    <div className="rounded-[var(--h-r)] px-3.5 py-3" style={{ background: 'var(--h-tint)', border: '1px solid var(--h-line-accent)' }}>
-                        <p className="text-xs" style={{ color: 'var(--h-ink-2)' }}>
-                            <span className="font-semibold" style={{ color: 'var(--h-iris-500)' }}>Important:</span> After scanning, click below. You'll enter the OTP after admin approval.
-                        </p>
-                    </div>
-
-                    <button onClick={linkAuthenticator} disabled={loading} className="btn-halo btn-halo-lg w-full">
+                    <button onClick={linkAuthenticator} disabled={loading || otpCode.length !== 6} className="btn-halo btn-halo-lg w-full">
                         {loading ? (
                             <><span className="halo-spinner" style={{ borderColor: 'rgba(255,255,255,0.35)', borderTopColor: '#fff' }} />Linking&hellip;</>
                         ) : (
-                            <><CheckCircle2 strokeWidth={1.75} className="h-4 w-4" />I've scanned the QR code</>
+                            <><CheckCircle2 strokeWidth={1.75} className="h-4 w-4" />Link authenticator</>
                         )}
                     </button>
                 </>
