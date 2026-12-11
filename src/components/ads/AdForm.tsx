@@ -1471,21 +1471,22 @@ if (currentSlotId && slots.length > 0 && (!selectedSlot || !slotMatches(selected
                                 )}
                               </div>
                               <div className="flex shrink-0 items-center gap-1">
-                                <Button type="button" variant="ghost" size="sm" className="h-7 w-7 p-0"
+                                {/* size="icon", not "sm": ember.css forces btn-halo-sm padding with !important, which squeezes the icon to nothing */}
+                                <Button type="button" variant="ghost" size="icon" className="h-7 w-7 rounded-full"
                                   aria-label={`Move slide ${index + 1} up`} disabled={loading || index === 0}
                                   onClick={() => moveSlide(index, -1)}>
-                                  <ChevronUp className="h-4 w-4" />
+                                  <ChevronUp className="h-4 w-4 shrink-0" />
                                 </Button>
-                                <Button type="button" variant="ghost" size="sm" className="h-7 w-7 p-0"
+                                <Button type="button" variant="ghost" size="icon" className="h-7 w-7 rounded-full"
                                   aria-label={`Move slide ${index + 1} down`} disabled={loading || index === creativeUrls.length - 1}
                                   onClick={() => moveSlide(index, 1)}>
-                                  <ChevronDown className="h-4 w-4" />
+                                  <ChevronDown className="h-4 w-4 shrink-0" />
                                 </Button>
-                                <Button type="button" variant="ghost" size="sm"
-                                  className="h-7 w-7 rounded-full p-0 text-[var(--h-coral)]"
+                                <Button type="button" variant="ghost" size="icon"
+                                  className="h-7 w-7 rounded-full text-[var(--h-coral)]"
                                   aria-label={`Remove slide ${index + 1}`} disabled={loading}
                                   onClick={() => removeCreative(index)}>
-                                  <X className="h-4 w-4" />
+                                  <X className="h-4 w-4 shrink-0" />
                                 </Button>
                               </div>
                             </div>
@@ -1546,13 +1547,13 @@ if (currentSlotId && slots.length > 0 && (!selectedSlot || !slotMatches(selected
                           <Button
                             type="button"
                             variant="ghost"
-                            size="sm"
+                            size="icon"
                             aria-label={`Remove creative ${index + 1}`}
                             disabled={loading}
-                            className="absolute -right-2 -top-2 h-6 w-6 rounded-full bg-[var(--h-coral)] p-0 text-[var(--h-ink-inv)]"
+                            className="absolute -right-2 -top-2 h-6 w-6 rounded-full bg-[var(--h-coral)] text-[var(--h-ink-inv)]"
                             onClick={() => removeCreative(index)}
                           >
-                            <X className="h-3 w-3" />
+                            <X className="h-3 w-3 shrink-0" />
                           </Button>
                         </div>
                       ))}
@@ -1606,14 +1607,15 @@ if (currentSlotId && slots.length > 0 && (!selectedSlot || !slotMatches(selected
                           <Button
                             type="button"
                             variant="ghost"
-                            size="sm"
-                            className="absolute -top-2 -right-2 opacity-0 group-hover:opacity-100 transition-opacity bg-[var(--h-coral)] hover:bg-[var(--h-coral)] text-[var(--h-ink-inv)] rounded-full h-6 w-6 p-0"
+                            size="icon"
+                            aria-label="Remove logo"
+                            className="absolute -top-2 -right-2 opacity-0 group-hover:opacity-100 transition-opacity bg-[var(--h-coral)] hover:bg-[var(--h-coral)] text-[var(--h-ink-inv)] rounded-full h-6 w-6"
                             onClick={() => {
                               setLogoPreviewUrl('');
                               form.setValue('logo', '');
                             }}
                           >
-                            <X className="h-3 w-3" />
+                            <X className="h-3 w-3 shrink-0" />
                           </Button>
                         </div>
                       ) : (
