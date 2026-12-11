@@ -61,6 +61,7 @@ export interface CreateAdData {
   endTime: string;
   creativeUrl: string;
   creativeUrls?: string[];
+  targetUrls?: string[];
   gender?: string;
   status: number;
   isTestPhase: number;
@@ -102,6 +103,7 @@ export interface UpdateAdData {
   endTime?: string;
   creativeUrl?: string;
   creativeUrls?: string[];
+  targetUrls?: string[];
   gender?: string;
   status?: number;
   isTestPhase?: number;

@@ -7,6 +7,22 @@ export function getCreativeUrls(ad: { creativeUrl?: string; creativeUrls?: strin
   return ad.creativeUrl ? [ad.creativeUrl] : [];
 }
 
+// Carousel slide targets, one per creative and aligned to it. Missing entries
+// come back as '' so the form can show an empty input for that slide.
+export function getCarouselTargets(ad: { targetUrls?: string[] }, slideCount: number): string[] {
+  const stored = Array.isArray(ad.targetUrls) ? ad.targetUrls : [];
+  return Array.from({ length: slideCount }, (_, i) => stored[i] ?? '');
+}
+
+export function isHttpUrl(value: string): boolean {
+  try {
+    const url = new URL(value.trim());
+    return url.protocol === 'http:' || url.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 export function isVideoCreative(url: string): boolean {
   const pathname = url.split(/[?#]/, 1)[0];
   if (/\.(png|jpe?g|webp|gif|avif)$/i.test(pathname)) return false;

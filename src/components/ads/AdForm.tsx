@@ -3,7 +3,7 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Upload, Calendar as CalendarIcon, Clock, FileText, Star, Radio, Loader2, X, Settings, Zap, CheckCircle2, Plus, Image as ImageIcon, Package, Ticket, Plane, Lock, AlertTriangle, IndianRupee, Gavel, ChevronsUpDown, Check, Percent, Hash, Braces, ScanSearch } from 'lucide-react';
+import { ArrowLeft, Upload, Calendar as CalendarIcon, Clock, FileText, Star, Radio, Loader2, X, Settings, Zap, CheckCircle2, Plus, Image as ImageIcon, Package, Ticket, Plane, Lock, AlertTriangle, IndianRupee, Gavel, ChevronsUpDown, Check, Percent, Hash, Braces, ScanSearch, Images, ChevronUp, ChevronDown } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { VelvetBackButton } from '@/components/ui/velvet-back-button';
 import { VelvetLoader } from '@/components/ui/velvet-loader';
@@ -34,7 +34,8 @@ import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, Command
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Calendar } from '@/components/ui/calendar';
 import { getPlatformName, PLATFORM_OPTIONS } from '@/utils/platform';
-import { getCacheBustedUrl, getCreativeUrls, isVideoCreative, MAX_CREATIVE_IMAGES, toLocalDateInput } from '@/utils/adUtils';
+import { getCacheBustedUrl, getCarouselTargets, getCreativeUrls, isHttpUrl, isVideoCreative, MAX_CREATIVE_IMAGES, toLocalDateInput } from '@/utils/adUtils';
+import { CAROUSEL_SERVE_STRATEGY, MIN_CAROUSEL_SLIDES } from '@/constants/serveStrategy';
 import { usePermissions } from '@/context/PermissionsContext';
 import { FileUpload } from '@/components/ui/file-upload';
 import { ProdRulesBuilder } from '@/components/ads/ProdRulesBuilder';
@@ -150,7 +151,8 @@ const adSchema = z.object({
   clickTarget: z.number().min(1, 'Click target is required'),
   impressionPixel: z.string().url('Must be a valid URL'),
   clickPixel: z.string().url('Must be a valid URL'),
-  targetUrl: z.string().url('Must be a valid URL'),
+  // Required URL for every strategy except carousel, whose slides carry their own (superRefine below).
+  targetUrl: z.string(),
   categories: z.union([
     z.record(z.union([z.string(), z.number()])),
     z.object({
@@ -186,7 +188,7 @@ const adSchema = z.object({
   noSpecificity: z.boolean().optional(),
   status: z.number().min(0).max(1).optional().default(1),
   isTestPhase: z.number().min(0).max(1).optional().default(0),
-  serveStrategy: z.number().min(0).max(9).optional().default(0),
+  serveStrategy: z.number().min(0).max(10).optional().default(0),
   isModelType: z.number().min(0).max(1).optional().default(0),
   keywords: z.array(z.string()).optional().default([]),
   isExtraDetails: z.number().min(0).max(1).optional().default(0),
@@ -251,6 +253,12 @@ const adSchema = z.object({
   message: "Keyword-targeted ads require at least one keyword, or they never serve.",
   path: ["keywords"]
 }).superRefine((data, ctx) => {
+  // Landing URL — a carousel (serveStrategy=10) takes one per slide instead, checked on submit.
+  if (data.serveStrategy === CAROUSEL_SERVE_STRATEGY) return;
+  if (!z.string().url().safeParse(data.targetUrl).success) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Must be a valid URL', path: ['targetUrl'] });
+  }
+}).superRefine((data, ctx) => {
   // Prod-match ads (serveStrategy=9) need at least one rule with a word to ever serve.
   if (data.serveStrategy !== PROD_MATCH_SERVE_STRATEGY) return;
   const err = prodRulesError(data.prodRules);
@@ -309,6 +317,7 @@ const SERVE_STRATEGIES = [
   { value: 5, label: 'Deals', icon: Percent, tone: 'coral', desc: 'Deals-style ad — served as a special offer listing.' },
   { value: 6, label: 'Keyword-targeted', icon: Hash, tone: 'iris', desc: 'Matched against the serve request keywords. Requires at least one keyword.' },
   { value: 9, label: 'Prod-match', icon: ScanSearch, tone: 'iris', desc: 'Matched against the product name on the page by word rules. V2 only.', v2Only: true },
+  { value: CAROUSEL_SERVE_STRATEGY, label: 'Carousel', icon: Images, tone: 'violet', desc: 'Banner with 2–5 image slides, each with its own landing URL. V2 only.', v2Only: true },
 ] as const;
 
 // Strategies the active API version accepts — prod-match (9) exists only on V2.
@@ -414,6 +423,9 @@ export function AdForm() {
   const [loading, setLoading] = useState(false);
   const [formLoading, setFormLoading] = useState(false);
   const [creativeUrls, setCreativeUrls] = useState<string[]>([]);
+  // Carousel (serveStrategy 10): landing URL per slide, index-aligned with creativeUrls.
+  const [carouselTargets, setCarouselTargets] = useState<string[]>([]);
+  const [carouselSubmitted, setCarouselSubmitted] = useState(false);
   const v2Creatives = isV2Active();
   const canAddCreative = creativeUrls.length === 0 ||
     (v2Creatives && creativeUrls.length < MAX_CREATIVE_IMAGES && !isVideoCreative(creativeUrls[0]));
@@ -484,9 +496,43 @@ export function AdForm() {
       prodRules: emptyProdRules()
     }
   });
-  const updateCreatives = (urls: string[]) => {
+  const isCarousel = form.watch('serveStrategy') === CAROUSEL_SERVE_STRATEGY;
+
+  // Creatives and their carousel targets always change together, so slide i keeps
+  // its own landing URL through uploads, reorders and removals. Omitted targets
+  // keep the current ones by index (new uploads get an empty input).
+  const updateCreatives = (urls: string[], targets: string[] = getCarouselTargets({ targetUrls: carouselTargets }, urls.length)) => {
     setCreativeUrls(urls);
+    setCarouselTargets(targets);
     form.setValue('creativeUrl', urls[0] || '', { shouldDirty: true, shouldValidate: true });
+  };
+
+  const setSlideTarget = (index: number, value: string) =>
+    setCarouselTargets(prev => getCarouselTargets({ targetUrls: prev }, creativeUrls.length).map((t, i) => (i === index ? value : t)));
+
+  const moveSlide = (index: number, delta: -1 | 1) => {
+    const to = index + delta;
+    if (to < 0 || to >= creativeUrls.length) return;
+    const swap = <T,>(list: T[]) => {
+      const next = [...list];
+      [next[index], next[to]] = [next[to], next[index]];
+      return next;
+    };
+    updateCreatives(swap(creativeUrls), swap(getCarouselTargets({ targetUrls: carouselTargets }, creativeUrls.length)));
+  };
+
+  const removeCreative = (index: number) =>
+    updateCreatives(
+      creativeUrls.filter((_, i) => i !== index),
+      getCarouselTargets({ targetUrls: carouselTargets }, creativeUrls.length).filter((_, i) => i !== index)
+    );
+
+  // What is wrong with the carousel as it stands, or null when it can be saved.
+  const carouselProblem = (): string | null => {
+    if (creativeUrls.length < MIN_CAROUSEL_SLIDES) return `A carousel needs at least ${MIN_CAROUSEL_SLIDES} images.`;
+    if (creativeUrls.some(isVideoCreative)) return 'Carousel slides must be images.';
+    const bad = getCarouselTargets({ targetUrls: carouselTargets }, creativeUrls.length).findIndex(t => !isHttpUrl(t));
+    return bad === -1 ? null : `Slide ${bad + 1} needs a valid landing URL.`;
   };
 
   const handleFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -504,6 +550,11 @@ export function AdForm() {
     const limit = v2Creatives ? MAX_CREATIVE_IMAGES : 1;
     if (files.length + creativeUrls.length > limit) {
       toast.error(`You can use up to ${limit} ${limit === 1 ? 'creative' : 'images'}.`);
+      return;
+    }
+
+    if (isCarousel && files.some(file => !file.type.startsWith('image/'))) {
+      toast.error('Carousel slides must be images.');
       return;
     }
 
@@ -744,7 +795,9 @@ if (adData.slotId && slots.length > 0) {
                 if (slot) setSelectedSlot(slot);
               }
 
-              setCreativeUrls(getCreativeUrls(adData));
+              const loadedCreatives = getCreativeUrls(adData);
+              setCreativeUrls(loadedCreatives);
+              setCarouselTargets(getCarouselTargets(adData, loadedCreatives.length));
 
               // Set logo preview URL if logo exists
               if (adData.logo) {
@@ -909,6 +962,21 @@ if (currentSlotId && slots.length > 0 && (!selectedSlot || !slotMatches(selected
         }
       });
 
+      // Carousel: every slide needs an image and a landing URL, in order. The
+      // ad's targetUrl is slide 0's, so clients that only know banners still work.
+      const submitCarousel = isV2Active() && data.serveStrategy === CAROUSEL_SERVE_STRATEGY;
+      let carouselBody: { targetUrls: string[]; targetUrl: string } | Record<string, never> = {};
+      if (submitCarousel) {
+        setCarouselSubmitted(true);
+        const problem = carouselProblem();
+        if (problem) {
+          toast.error(problem);
+          return;
+        }
+        const targets = getCarouselTargets({ targetUrls: carouselTargets }, creativeUrls.length).map(t => t.trim());
+        carouselBody = { targetUrls: targets, targetUrl: targets[0] };
+      }
+
       const { slotId: formSlotId, extraDetails: rawExtraDetails, prodRules: formProdRules, ...restData } = data;
 
       // prodRules exists only on V2. Sent for a prod-match ad; on any other V2 ad
@@ -953,6 +1021,7 @@ if (currentSlotId && slots.length > 0 && (!selectedSlot || !slotMatches(selected
         ...(parsedExtraDetails !== undefined && { extraDetails: parsedExtraDetails }),
         ...prodRulesBody,
         ...(v2Creatives && { creativeUrls: creativeUrls.length > 1 ? creativeUrls : [] }),
+        ...carouselBody,
         ...(isEditMode && { adId: isV2Active() ? adId : Number(adId) })
       };
 
@@ -1364,6 +1433,85 @@ if (currentSlotId && slots.length > 0 && (!selectedSlot || !slotMatches(selected
                       })()}
                     </div>
 
+                    {isCarousel ? (
+                      <div className="space-y-3">
+                        <p className="text-xs leading-snug text-[var(--h-ink-3)]">
+                          Slides show in this order, {MIN_CAROUSEL_SLIDES}–{MAX_CREATIVE_IMAGES} images, each opening its own landing URL.
+                          Impressions and clicks are counted once per ad, not per slide.
+                        </p>
+                        {creativeUrls.map((url, index) => {
+                          const target = carouselTargets[index] ?? '';
+                          const targetInvalid = (carouselSubmitted || target.trim() !== '') && !isHttpUrl(target);
+                          return (
+                            <div key={url} className="flex items-start gap-3 rounded-xl border border-[var(--h-line)] bg-[var(--h-surface-2)] p-3">
+                              <span className="mt-2 w-5 shrink-0 text-center text-xs font-semibold text-[var(--h-ink-3)]">{index + 1}</span>
+                              {isVideoCreative(url) ? (
+                                <video src={url} className="h-16 w-24 shrink-0 rounded-lg bg-[var(--h-surface-3)] object-contain" />
+                              ) : (
+                                <img src={url} alt={`Slide ${index + 1}`}
+                                  className="h-16 w-24 shrink-0 rounded-lg bg-[var(--h-surface-3)] object-contain" />
+                              )}
+                              <div className="min-w-0 flex-1 space-y-1">
+                                <Label htmlFor={`carousel-target-${index}`} className="text-xs text-[var(--h-ink-2)]">
+                                  Landing URL for slide {index + 1}
+                                </Label>
+                                <Input
+                                  id={`carousel-target-${index}`}
+                                  value={target}
+                                  placeholder="https://example.com/slide-landing-page"
+                                  aria-invalid={targetInvalid}
+                                  disabled={loading}
+                                  onChange={(e) => setSlideTarget(index, e.target.value)}
+                                />
+                                {targetInvalid && (
+                                  <p className="text-xs font-medium text-[var(--h-coral)]">Enter a valid http(s) URL.</p>
+                                )}
+                                {isVideoCreative(url) && (
+                                  <p className="text-xs font-medium text-[var(--h-coral)]">Carousel slides must be images. Remove this video.</p>
+                                )}
+                              </div>
+                              <div className="flex shrink-0 items-center gap-1">
+                                <Button type="button" variant="ghost" size="sm" className="h-7 w-7 p-0"
+                                  aria-label={`Move slide ${index + 1} up`} disabled={loading || index === 0}
+                                  onClick={() => moveSlide(index, -1)}>
+                                  <ChevronUp className="h-4 w-4" />
+                                </Button>
+                                <Button type="button" variant="ghost" size="sm" className="h-7 w-7 p-0"
+                                  aria-label={`Move slide ${index + 1} down`} disabled={loading || index === creativeUrls.length - 1}
+                                  onClick={() => moveSlide(index, 1)}>
+                                  <ChevronDown className="h-4 w-4" />
+                                </Button>
+                                <Button type="button" variant="ghost" size="sm"
+                                  className="h-7 w-7 rounded-full p-0 text-[var(--h-coral)]"
+                                  aria-label={`Remove slide ${index + 1}`} disabled={loading}
+                                  onClick={() => removeCreative(index)}>
+                                  <X className="h-4 w-4" />
+                                </Button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                        {creativeUrls.length < MAX_CREATIVE_IMAGES && (
+                          <label className="flex h-20 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border-2 border-dashed border-[var(--h-line-accent)] bg-[var(--h-surface-2)] p-4 hover:bg-[var(--h-tint-2)] focus-within:ring-2 focus-within:ring-[var(--h-line-accent)]">
+                            <Upload className="h-5 w-5 text-[var(--h-iris-500)]" />
+                            <span className="text-sm font-medium text-[var(--h-iris-600)]">
+                              {creativeUrls.length ? 'Add slides' : 'Upload slide images'}
+                            </span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              multiple
+                              disabled={loading}
+                              className="sr-only"
+                              onChange={handleFileChange}
+                            />
+                          </label>
+                        )}
+                        {carouselSubmitted && creativeUrls.length < MIN_CAROUSEL_SLIDES && (
+                          <p className="text-sm font-medium text-[var(--h-coral)]">A carousel needs at least {MIN_CAROUSEL_SLIDES} images.</p>
+                        )}
+                      </div>
+                    ) : (
                     <div className="flex flex-wrap items-start gap-4">
                       {creativeUrls.map((url, index) => (
                         <div key={url} className="relative rounded-xl bg-[var(--h-surface-3)] p-3 shadow-lg">
@@ -1382,7 +1530,13 @@ if (currentSlotId && slots.length > 0 && (!selectedSlot || !slotMatches(selected
                                   type="button"
                                   className="text-[var(--h-iris-600)]"
                                   disabled={loading}
-                                  onClick={() => updateCreatives([url, ...creativeUrls.filter((_, i) => i !== index)])}
+                                  onClick={() => {
+                                    const targets = getCarouselTargets({ targetUrls: carouselTargets }, creativeUrls.length);
+                                    updateCreatives(
+                                      [url, ...creativeUrls.filter((_, i) => i !== index)],
+                                      [targets[index], ...targets.filter((_, i) => i !== index)]
+                                    );
+                                  }}
                                 >
                                   Make primary
                                 </button>
@@ -1396,7 +1550,7 @@ if (currentSlotId && slots.length > 0 && (!selectedSlot || !slotMatches(selected
                             aria-label={`Remove creative ${index + 1}`}
                             disabled={loading}
                             className="absolute -right-2 -top-2 h-6 w-6 rounded-full bg-[var(--h-coral)] p-0 text-[var(--h-ink-inv)]"
-                            onClick={() => updateCreatives(creativeUrls.filter((_, i) => i !== index))}
+                            onClick={() => removeCreative(index)}
                           >
                             <X className="h-3 w-3" />
                           </Button>
@@ -1419,6 +1573,7 @@ if (currentSlotId && slots.length > 0 && (!selectedSlot || !slotMatches(selected
                         </label>
                       )}
                     </div>
+                    )}
                     {form.formState.errors.creativeUrl && (
                       <p className="text-sm text-[var(--h-coral)] font-medium">{form.formState.errors.creativeUrl.message}</p>
                     )}
@@ -1756,6 +1911,14 @@ if (currentSlotId && slots.length > 0 && (!selectedSlot || !slotMatches(selected
                               <ScanSearch className="h-4 w-4 text-[var(--h-iris-500)] shrink-0 mt-0.5" />
                               <p className="text-[12px] leading-snug text-[var(--h-ink-2)]">
                                 <strong>Prod-match ads serve on product pages whose name matches the rules below.</strong> They compete with the product ad and score slightly above it, then rotate with it. The other targeting (slot, sites, price, location, categories) still applies.
+                              </p>
+                            </div>
+                          )}
+                          {field.value === CAROUSEL_SERVE_STRATEGY && (
+                            <div className="mt-3 flex items-start gap-2 rounded-xl border border-[var(--h-line-accent)] bg-[var(--h-tint)] p-3">
+                              <Images className="h-4 w-4 text-[var(--h-iris-500)] shrink-0 mt-0.5" />
+                              <p className="text-[12px] leading-snug text-[var(--h-ink-2)]">
+                                <strong>Carousel ads show {MIN_CAROUSEL_SLIDES}–{MAX_CREATIVE_IMAGES} image slides, each with its own landing URL.</strong> Upload the slides and fill a landing URL for each in the Creative section, in order. They serve exactly like a banner, and count one impression and one click per ad, not per slide.
                               </p>
                             </div>
                           )}
@@ -2372,6 +2535,14 @@ if (currentSlotId && slots.length > 0 && (!selectedSlot || !slotMatches(selected
                     )}
                   />
 
+                  {isCarousel ? (
+                    <div className="space-y-1">
+                      <Label>Landing URL</Label>
+                      <p className="text-sm text-[var(--h-ink-3)]">
+                        Set per slide in the Creative section. Slide 1's URL is also stored as the ad's landing URL.
+                      </p>
+                    </div>
+                  ) : (
                   <FormField
                     control={form.control}
                     name="targetUrl"
@@ -2391,6 +2562,7 @@ if (currentSlotId && slots.length > 0 && (!selectedSlot || !slotMatches(selected
                       </FormItem>
                     )}
                   />
+                  )}
                 </div>
               </div>
             </Card>

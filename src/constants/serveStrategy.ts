@@ -14,7 +14,13 @@ export const SERVE_STRATEGY_META: ServeStrategyMeta[] = [
   { value: 5, label: 'Deals', desc: 'Deals-style ad — served as a special offer listing.' },
   { value: 6, label: 'Keyword-targeted', desc: 'Matched against the serve request keywords. Requires at least one keyword.' },
   { value: 9, label: 'Prod-match', desc: 'Matched against the product name on the page by word rules (V2 only).' },
+  { value: 10, label: 'Carousel', desc: 'Banner with 2–5 image slides, each with its own landing URL (V2 only).' },
 ];
+
+// Carousel ads: slide i = creativeUrls[i] → targetUrls[i]. Served like a banner,
+// counted per ad (one impression / click), not per slide.
+export const CAROUSEL_SERVE_STRATEGY = 10;
+export const MIN_CAROUSEL_SLIDES = 2;
 
 export const getServeStrategyLabel = (value: number | undefined | null): string =>
   SERVE_STRATEGY_META.find((s) => s.value === value)?.label ?? 'Unknown';

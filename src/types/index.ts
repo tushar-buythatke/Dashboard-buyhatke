@@ -55,6 +55,7 @@ export interface Ad {
   endTime: string;
   creativeUrl: string;
   creativeUrls?: string[];
+  targetUrls?: string[];  // carousel (serveStrategy 10): targetUrls[i] is the landing page of creativeUrls[i]
   logo?: string;
   otherDetails?: Record<string, any>;
   gender: string;

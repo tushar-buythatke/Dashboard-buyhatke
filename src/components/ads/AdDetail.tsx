@@ -11,7 +11,7 @@ import { analyticsService } from '@/services/analyticsService';
 import { exportToCsv } from '@/utils/csvExport';
 import { buildApiUrl } from '@/config/api';
 import { normalizeAd, normalizeSlotList, isV2Active, resolveCatIds } from '@/utils/v2Normalizer';
-import { getServeStrategyLabel } from '@/constants/serveStrategy';
+import { getServeStrategyLabel, CAROUSEL_SERVE_STRATEGY } from '@/constants/serveStrategy';
 import { getPlatformName } from '@/utils/platform';
 import { extractCategoriesForUpdate, getCacheBustedUrl, getCreativeUrls, isVideoCreative, toLocalDateInput } from '@/utils/adUtils';
 import { usePermissions } from '@/context/PermissionsContext';
@@ -1075,6 +1075,20 @@ export function AdDetail() {
         <div className="mt-4">
           <CodeField label="Landing URL" value={ad.targetUrl} />
         </div>
+        {/* Carousel (serveStrategy 10): one landing URL per slide, in slide order */}
+        {ad.serveStrategy === CAROUSEL_SERVE_STRATEGY && Array.isArray(ad.targetUrls) && ad.targetUrls.length > 0 && (
+          <div className="mt-4 space-y-3">
+            {getCreativeUrls(ad).map((url, index) => (
+              <div key={`${url}-${index}`} className="flex items-start gap-3">
+                <img src={url} alt={`Slide ${index + 1}`}
+                  className="h-14 w-20 shrink-0 rounded-lg border border-[var(--h-line-2)] object-contain" />
+                <div className="min-w-0 flex-1">
+                  <CodeField label={`Slide ${index + 1} landing URL`} value={ad.targetUrls?.[index]} />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </SectionPanel>
 
       {/* Other Details */}
