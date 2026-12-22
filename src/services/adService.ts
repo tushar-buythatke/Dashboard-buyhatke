@@ -62,6 +62,7 @@ export interface CreateAdData {
   creativeUrl: string;
   creativeUrls?: string[];
   targetUrls?: string[];
+  popupCreativeUrl?: string;
   gender?: string;
   status: number;
   isTestPhase: number;
@@ -104,6 +105,7 @@ export interface UpdateAdData {
   creativeUrl?: string;
   creativeUrls?: string[];
   targetUrls?: string[];
+  popupCreativeUrl?: string;
   gender?: string;
   status?: number;
   isTestPhase?: number;
@@ -370,6 +372,32 @@ class AdService {
         success: false,
         message: 'An unexpected error occurred'
       };
+    }
+  }
+
+  // Upload the popup banner of a popup ad (serveStrategy 11). The _popup suffix
+  // tells the API it is not slot-sized, like the logo.
+  async uploadPopup(file: File, slotId: string | number): Promise<{ success: boolean; creativeUrl?: string; message?: string }> {
+    const fileExtension = file.name.split('.').pop();
+    const fileName = file.name.replace(/\.[^/.]+$/, '');
+    const popupFile = new File([file], `${fileName}_popup.${fileExtension}`, { type: file.type });
+    const formData = new FormData();
+    formData.append('image', popupFile);
+    formData.append('slotId', String(slotId));
+
+    try {
+      const response = await fetch(`${getAdApiUrl()}/uploadCreative?userId=1`, {
+        method: 'POST',
+        body: formData,
+      });
+      const result: CreativeUploadResponse = await response.json();
+      if (result.status === 1 && result.data?.creativeUrl) {
+        return { success: true, creativeUrl: result.data.creativeUrl };
+      }
+      return { success: false, message: result.err || result.message || 'Popup upload failed' };
+    } catch (error) {
+      console.error('Error uploading popup banner:', error);
+      return { success: false, message: 'An unexpected error occurred' };
     }
   }
 

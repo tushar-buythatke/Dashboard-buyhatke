@@ -11,7 +11,7 @@ import { analyticsService } from '@/services/analyticsService';
 import { exportToCsv } from '@/utils/csvExport';
 import { buildApiUrl } from '@/config/api';
 import { normalizeAd, normalizeSlotList, isV2Active, resolveCatIds } from '@/utils/v2Normalizer';
-import { getServeStrategyLabel, CAROUSEL_SERVE_STRATEGY } from '@/constants/serveStrategy';
+import { getServeStrategyLabel, CAROUSEL_SERVE_STRATEGY, POPUP_SERVE_STRATEGY } from '@/constants/serveStrategy';
 import { getPlatformName } from '@/utils/platform';
 import { extractCategoriesForUpdate, getCacheBustedUrl, getCreativeUrls, isVideoCreative, toLocalDateInput } from '@/utils/adUtils';
 import { usePermissions } from '@/context/PermissionsContext';
@@ -1075,6 +1075,16 @@ export function AdDetail() {
         <div className="mt-4">
           <CodeField label="Landing URL" value={ad.targetUrl} />
         </div>
+        {/* Popup (serveStrategy 11): the banner a tap on the ad opens; it opens the landing URL */}
+        {ad.serveStrategy === POPUP_SERVE_STRATEGY && ad.popupCreativeUrl && (
+          <div className="mt-4 flex items-start gap-3">
+            <img src={getCacheBustedUrl(ad.popupCreativeUrl)} alt="Popup banner"
+              className="h-20 w-28 shrink-0 rounded-lg border border-[var(--h-line-2)] object-contain" />
+            <div className="min-w-0 flex-1">
+              <CodeField label="Popup banner URL" value={ad.popupCreativeUrl} />
+            </div>
+          </div>
+        )}
         {/* Carousel (serveStrategy 10): one landing URL per slide, in slide order */}
         {ad.serveStrategy === CAROUSEL_SERVE_STRATEGY && Array.isArray(ad.targetUrls) && ad.targetUrls.length > 0 && (
           <div className="mt-4 space-y-3">

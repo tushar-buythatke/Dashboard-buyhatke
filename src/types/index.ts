@@ -56,6 +56,7 @@ export interface Ad {
   creativeUrl: string;
   creativeUrls?: string[];
   targetUrls?: string[];  // carousel (serveStrategy 10): targetUrls[i] is the landing page of creativeUrls[i]
+  popupCreativeUrl?: string;  // popup (serveStrategy 11): the banner a tap on the ad opens
   logo?: string;
   otherDetails?: Record<string, any>;
   gender: string;

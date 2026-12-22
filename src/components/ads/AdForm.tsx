@@ -3,7 +3,7 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Upload, Calendar as CalendarIcon, Clock, FileText, Star, Radio, Loader2, X, Settings, Zap, CheckCircle2, Plus, Image as ImageIcon, Package, Ticket, Plane, Lock, AlertTriangle, IndianRupee, Gavel, ChevronsUpDown, Check, Percent, Hash, Braces, ScanSearch, Images, ChevronUp, ChevronDown } from 'lucide-react';
+import { ArrowLeft, Upload, Calendar as CalendarIcon, Clock, FileText, Star, Radio, Loader2, X, Settings, Zap, CheckCircle2, Plus, Image as ImageIcon, Package, Ticket, Plane, Lock, AlertTriangle, IndianRupee, Gavel, ChevronsUpDown, Check, Percent, Hash, Braces, ScanSearch, Images, ChevronUp, ChevronDown, AppWindow } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { VelvetBackButton } from '@/components/ui/velvet-back-button';
 import { VelvetLoader } from '@/components/ui/velvet-loader';
@@ -35,7 +35,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Calendar } from '@/components/ui/calendar';
 import { getPlatformName, PLATFORM_OPTIONS } from '@/utils/platform';
 import { getCacheBustedUrl, getCarouselTargets, getCreativeUrls, isHttpUrl, isVideoCreative, MAX_CREATIVE_IMAGES, toLocalDateInput } from '@/utils/adUtils';
-import { CAROUSEL_SERVE_STRATEGY, MIN_CAROUSEL_SLIDES } from '@/constants/serveStrategy';
+import { CAROUSEL_SERVE_STRATEGY, MIN_CAROUSEL_SLIDES, POPUP_SERVE_STRATEGY } from '@/constants/serveStrategy';
 import { usePermissions } from '@/context/PermissionsContext';
 import { FileUpload } from '@/components/ui/file-upload';
 import { ProdRulesBuilder } from '@/components/ads/ProdRulesBuilder';
@@ -176,6 +176,8 @@ const adSchema = z.object({
   endTime: z.string().optional(),
   creativeUrl: z.string().url('Creative URL must be valid'),
   logo: z.string().optional(),
+  // Popup ads (serveStrategy 11, V2 only): the banner a tap on the ad opens
+  popupCreativeUrl: z.string().optional(),
   couponCode: z.string().optional(),
   impressionCharge: z.number().min(0).optional(),
   clickCharge: z.number().min(0).optional(),
@@ -188,7 +190,7 @@ const adSchema = z.object({
   noSpecificity: z.boolean().optional(),
   status: z.number().min(0).max(1).optional().default(1),
   isTestPhase: z.number().min(0).max(1).optional().default(0),
-  serveStrategy: z.number().min(0).max(10).optional().default(0),
+  serveStrategy: z.number().min(0).max(11).optional().default(0),
   isModelType: z.number().min(0).max(1).optional().default(0),
   keywords: z.array(z.string()).optional().default([]),
   isExtraDetails: z.number().min(0).max(1).optional().default(0),
@@ -252,6 +254,11 @@ const adSchema = z.object({
 }, {
   message: "Keyword-targeted ads require at least one keyword, or they never serve.",
   path: ["keywords"]
+}).superRefine((data, ctx) => {
+  // Popup ads (serveStrategy=11) can't serve without their popup banner.
+  if (data.serveStrategy === POPUP_SERVE_STRATEGY && !data.popupCreativeUrl) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Upload the popup banner.', path: ['popupCreativeUrl'] });
+  }
 }).superRefine((data, ctx) => {
   // Landing URL — a carousel (serveStrategy=10) takes one per slide instead, checked on submit.
   if (data.serveStrategy === CAROUSEL_SERVE_STRATEGY) return;
@@ -318,6 +325,7 @@ const SERVE_STRATEGIES = [
   { value: 6, label: 'Keyword-targeted', icon: Hash, tone: 'iris', desc: 'Matched against the serve request keywords. Requires at least one keyword.' },
   { value: 9, label: 'Prod-match', icon: ScanSearch, tone: 'iris', desc: 'Matched against the product name on the page by word rules. V2 only.', v2Only: true },
   { value: CAROUSEL_SERVE_STRATEGY, label: 'Carousel', icon: Images, tone: 'violet', desc: 'Banner with 2–5 image slides, each with its own landing URL. V2 only.', v2Only: true },
+  { value: POPUP_SERVE_STRATEGY, label: 'Popup', icon: AppWindow, tone: 'sky', desc: 'Banner that opens a second popup banner on tap; the popup opens the landing URL. V2 only.', v2Only: true },
 ] as const;
 
 // Strategies the active API version accepts — prod-match (9) exists only on V2.
@@ -476,6 +484,7 @@ export function AdForm() {
       endTime: '', // Blank by default
       creativeUrl: '',
       logo: '',
+      popupCreativeUrl: '',
       couponCode: '',
       impressionCharge: 0,
       clickCharge: 0,
@@ -497,6 +506,8 @@ export function AdForm() {
     }
   });
   const isCarousel = form.watch('serveStrategy') === CAROUSEL_SERVE_STRATEGY;
+  const isPopup = form.watch('serveStrategy') === POPUP_SERVE_STRATEGY;
+  const popupCreativeUrl = form.watch('popupCreativeUrl') || '';
 
   // Creatives and their carousel targets always change together, so slide i keeps
   // its own landing URL through uploads, reorders and removals. Omitted targets
@@ -639,6 +650,29 @@ export function AdForm() {
     }
   };
 
+  // Popup ads (serveStrategy 11): the second banner. Any size, image only.
+  const uploadPopupFile = async (file: File) => {
+    if (!file.type.startsWith('image/')) {
+      toast.error('The popup banner must be an image.');
+      return;
+    }
+    try {
+      setLoading(true);
+      const result = await adService.uploadPopup(file, form.getValues('slotId') || 0);
+      if (result.success && result.creativeUrl) {
+        form.setValue('popupCreativeUrl', result.creativeUrl, { shouldValidate: true });
+        toast.success('Popup banner uploaded successfully!');
+      } else {
+        toast.error(result.message || 'Failed to upload popup banner');
+      }
+    } catch (error) {
+      console.error('Popup upload error:', error);
+      toast.error('Failed to upload popup banner. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleLogoFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (file) {
@@ -776,6 +810,7 @@ export function AdForm() {
                 startTime: '', // Blank by default on edit/update
                 endTime: '', // Blank by default on edit/update,
                 logo: adData.logo || '',
+                popupCreativeUrl: adData.popupCreativeUrl || '',
                 couponCode: adData.couponCode || '',
                 impressionCharge: adData.impressionCharge ?? 0,
                 clickCharge: adData.clickCharge ?? 0,
@@ -977,7 +1012,13 @@ if (currentSlotId && slots.length > 0 && (!selectedSlot || !slotMatches(selected
         carouselBody = { targetUrls: targets, targetUrl: targets[0] };
       }
 
-      const { slotId: formSlotId, extraDetails: rawExtraDetails, prodRules: formProdRules, ...restData } = data;
+      const { slotId: formSlotId, extraDetails: rawExtraDetails, prodRules: formProdRules, popupCreativeUrl: formPopupUrl, ...restData } = data;
+
+      // popupCreativeUrl exists only on V2: the popup banner for a popup ad, '' for
+      // any other strategy (the API clears it when an ad moves off strategy 11).
+      const popupBody = isV2Active()
+        ? { popupCreativeUrl: data.serveStrategy === POPUP_SERVE_STRATEGY ? (formPopupUrl || '') : '' }
+        : {};
 
       // prodRules exists only on V2. Sent for a prod-match ad; on any other V2 ad
       // it is sent as null, so switching an ad away from strategy 9 clears its rules.
@@ -1020,6 +1061,7 @@ if (currentSlotId && slots.length > 0 && (!selectedSlot || !slotMatches(selected
         otherDetails: parsedOtherDetails,
         ...(parsedExtraDetails !== undefined && { extraDetails: parsedExtraDetails }),
         ...prodRulesBody,
+        ...popupBody,
         ...(v2Creatives && { creativeUrls: creativeUrls.length > 1 ? creativeUrls : [] }),
         ...carouselBody,
         ...(isEditMode && { adId: isV2Active() ? adId : Number(adId) })
@@ -1636,6 +1678,57 @@ if (currentSlotId && slots.length > 0 && (!selectedSlot || !slotMatches(selected
                     </p>
                   </div>
 
+                  {/* Popup banner — popup ads (serveStrategy 11) only */}
+                  {isPopup && (
+                    <div className="space-y-4">
+                      <FormLabel className="text-[var(--h-ink-2)] font-semibold text-sm flex items-center">
+                        <div className="w-2 h-2 bg-[var(--h-iris-500)] rounded-full mr-2"></div>
+                        Popup Banner *
+                      </FormLabel>
+
+                      <div className="flex items-center space-x-4">
+                        {popupCreativeUrl ? (
+                          <div className="relative group bg-[var(--h-surface-3)] rounded-xl p-4 shadow-lg border-2 border-dashed border-[var(--h-line-2)] ">
+                            <img
+                              src={getCacheBustedUrl(popupCreativeUrl)}
+                              alt="Popup banner preview"
+                              className="max-h-48 max-w-xs object-contain rounded-lg"
+                            />
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              aria-label="Remove popup banner"
+                              className="absolute -top-2 -right-2 opacity-0 group-hover:opacity-100 transition-opacity bg-[var(--h-coral)] hover:bg-[var(--h-coral)] text-[var(--h-ink-inv)] rounded-full h-6 w-6"
+                              onClick={() => form.setValue('popupCreativeUrl', '', { shouldValidate: true })}
+                            >
+                              <X className="h-3 w-3 shrink-0" />
+                            </Button>
+                          </div>
+                        ) : (
+                          <div className="w-full max-w-md rounded-xl border border-dashed border-[var(--h-line-2)] ">
+                            <FileUpload
+                              maxFiles={1}
+                              accept={{ 'image/*': ['.png', '.jpg', '.jpeg', '.webp', '.gif'] }}
+                              onChange={(files) => {
+                                if (files[0]) void uploadPopupFile(files[0]);
+                              }}
+                              className="p-2"
+                            />
+                          </div>
+                        )}
+                      </div>
+                      <p className="text-sm text-[var(--h-ink-3)] ">
+                        Opens when the user taps the banner above. A tap on this popup opens the landing URL. No dimension requirements.
+                      </p>
+                      {form.formState.errors.popupCreativeUrl && (
+                        <p className="text-sm font-medium text-[var(--h-coral)]">
+                          {String(form.formState.errors.popupCreativeUrl.message)}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
 
                   <FormField
                     control={form.control}
@@ -1921,6 +2014,14 @@ if (currentSlotId && slots.length > 0 && (!selectedSlot || !slotMatches(selected
                               <Images className="h-4 w-4 text-[var(--h-iris-500)] shrink-0 mt-0.5" />
                               <p className="text-[12px] leading-snug text-[var(--h-ink-2)]">
                                 <strong>Carousel ads show {MIN_CAROUSEL_SLIDES}–{MAX_CREATIVE_IMAGES} image slides, each with its own landing URL.</strong> Upload the slides and fill a landing URL for each in the Creative section, in order. They serve exactly like a banner, and count one impression and one click per ad, not per slide.
+                              </p>
+                            </div>
+                          )}
+                          {field.value === POPUP_SERVE_STRATEGY && (
+                            <div className="mt-3 flex items-start gap-2 rounded-xl border border-[var(--h-line-accent)] bg-[var(--h-tint)] p-3">
+                              <AppWindow className="h-4 w-4 text-[var(--h-iris-500)] shrink-0 mt-0.5" />
+                              <p className="text-[12px] leading-snug text-[var(--h-ink-2)]">
+                                <strong>Popup ads show a banner; a tap on it opens a second, popup banner, and a tap on the popup opens the landing URL.</strong> Upload the popup banner in the Creative section. They serve exactly like a banner and count impressions and clicks the same way.
                               </p>
                             </div>
                           )}
@@ -2558,7 +2659,9 @@ if (currentSlotId && slots.length > 0 && (!selectedSlot || !slotMatches(selected
                           />
                         </FormControl>
                         <FormDescription>
-                          URL where users will be redirected when they click the ad
+                          {isPopup
+                            ? 'URL opened when users tap the popup banner'
+                            : 'URL where users will be redirected when they click the ad'}
                         </FormDescription>
                         <FormMessage />
                       </FormItem>
